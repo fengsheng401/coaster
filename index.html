@@ -53,8 +53,8 @@
   /* 精致半透明磨砂面板（适配亮/暗三种天气） */
   .glass {
     background: var(--site-surface);
-    backdrop-filter: blur(16px) saturate(1.4);
-    -webkit-backdrop-filter: blur(16px) saturate(1.4);
+    backdrop-filter: blur(8px) saturate(1.25);
+    -webkit-backdrop-filter: blur(8px) saturate(1.25);
     border: 1px solid var(--site-border);
     box-shadow: 0 10px 30px rgba(15, 23, 42, 0.14);
     color: var(--site-fg);
@@ -538,10 +538,17 @@
   }
 
   // ===================== 渲染器、场景与灯光 =====================
+  function getTargetPixelRatio() {
+    const raw = window.devicePixelRatio || 1;
+    const cssPx = window.innerWidth * window.innerHeight;
+    // 大屏外部浏览器（1080p/2K/4K）锁定 1x，小窗适度保留清晰度，避免高分屏像素填充爆炸导致持续卡顿
+    return cssPx > 1600000 ? 1 : Math.min(raw, 1.25);
+  }
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  renderer.setPixelRatio(getTargetPixelRatio());
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
+  renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.outputEncoding = THREE.sRGBEncoding;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -564,7 +571,8 @@
   ));
   // 自定义渲染目标时 composer 的像素比默认为 1，需同步成渲染器的，否则内部缓冲比画布小（高分屏发糊）
   composer.setPixelRatio(renderer.getPixelRatio());
-  composer.renderTarget1.samples = 4;
+  // 大屏外部浏览器关闭高开销的 4x 离屏 MSAA，小窗保留 2x，避免全屏每帧 resolve + Bloom 持续掉帧
+  composer.renderTarget1.samples = (window.innerWidth * window.innerHeight > 1400000) ? 0 : 2;
   composer.addPass(new THREE.RenderPass(scene, camera));
   const bloomPass = new THREE.UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.24, 0.38, 0.96);
   // r128 默认 smoothWidth=0.01 过于陡峭，在 8-bit sRGB 缓冲中易导致阈值附近的雪原/雾气整片闪白；加宽过渡带使其柔和
@@ -578,7 +586,7 @@
 
   const sunLight = new THREE.DirectionalLight(0xfff5d6, 1.55);
   sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(2048, 2048);
+  sunLight.shadow.mapSize.set(1024, 1024);
   sunLight.shadow.bias = -0.0005;
   sunLight.shadow.normalBias = 0.05;
   sunLight.shadow.camera.near = 20;
@@ -1424,6 +1432,7 @@
     sunLight.shadow.camera.top = ext;
     sunLight.shadow.camera.bottom = -ext;
     sunLight.shadow.camera.updateProjectionMatrix();
+    renderer.shadowMap.needsUpdate = true;
   }
 
   function buildTrack(worldPoints, loopsDetected = 0) {
@@ -1994,6 +2003,9 @@
 
   function resizeAll() {
     const w = window.innerWidth, h = window.innerHeight;
+    const targetDpr = getTargetPixelRatio();
+    renderer.setPixelRatio(targetDpr);
+    composer.setPixelRatio(targetDpr);
     renderer.setSize(w, h);
     composer.setSize(w, h);
     camera.aspect = w / h;
