@@ -632,7 +632,7 @@
       }
       float fbm(vec2 p) {
         float v = 0.0, a = 0.5;
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 3; i++) {
           v += a * noise(p);
           p = p * 2.03 + vec2(17.1, 31.7);
           a *= 0.5;
@@ -657,8 +657,8 @@
         if (h > 0.02) {
           vec2 uv = d.xz / (h + 0.14) * 1.15 + vec2(uTime * 0.012, uTime * 0.004);
           float c1 = fbm(uv);
-          float c2 = fbm(uv * 2.1 - vec2(uTime * 0.008, 0.0));
-          float cloud = smoothstep(0.47, 0.78, c1 * 0.75 + c2 * 0.35);
+          float c2 = noise(uv * 2.1 - vec2(uTime * 0.008, 0.0));
+          float cloud = smoothstep(0.47, 0.78, c1 * 0.78 + c2 * 0.30);
           float fade = smoothstep(0.02, 0.22, h) * (1.0 - smoothstep(0.75, 0.98, h) * 0.25);
           vec3 cloudShade = mix(uCloudColor * 0.82, uCloudColor * 1.06 + uSunColor * 0.18, pow(sunDot, 4.0) * 0.6 + 0.4);
           col = mix(col, cloudShade, cloud * fade * uCloudOpacity);
@@ -1476,6 +1476,8 @@
     const tieCount = Math.min(280, Math.max(8, Math.floor(trackLen / 1.85)));
     const ties = new THREE.InstancedMesh(tieGeo, tieMat, tieCount);
     ties.castShadow = true; ties.receiveShadow = true; ties.frustumCulled = false;
+    // 枕木只给主相机渲染，湖面倒影中几乎不可见，减少倒影 pass 三角面开销
+    ties.layers.set(2);
 
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sOne = new THREE.Vector3(1, 1, 1);
     for (let i = 0; i < tieCount; i++) {
@@ -1592,6 +1594,7 @@
       const fGeo = new THREE.CylinderGeometry(0.72, 0.88, 1, 10);
       const fInst = new THREE.InstancedMesh(fGeo, footingMat, footings.length);
       fInst.receiveShadow = true; fInst.frustumCulled = false;
+      fInst.layers.set(2);
       footings.forEach((ft, idx) => {
         const h = Math.max(0.5, ft.top - ft.bot);
         v.set(ft.x, ft.bot + h * 0.5, ft.z);
@@ -2022,22 +2025,14 @@
     const dark = document.body.classList.contains('theme-dark');
     dctx.clearRect(0, 0, w, h);
 
-    // 淡雅高度参考标尺（每 10 米）
-    dctx.strokeStyle = dark ? 'rgba(255,255,255,0.10)' : 'rgba(15,23,42,0.10)';
+    // 左侧高度数字标注（每 10 米，无横向刻度线）
     dctx.fillStyle = dark ? 'rgba(255,255,255,0.48)' : 'rgba(15,23,42,0.48)';
     dctx.font = '600 11px Inter, system-ui, sans-serif';
-    dctx.lineWidth = 1;
     const bottomMargin = 90;
     for (let m = 10; (h - bottomMargin - m / K) > 70; m += 10) {
       const y = h - bottomMargin - m / K;
-      dctx.beginPath();
-      dctx.setLineDash([4, 6]);
-      dctx.moveTo(20, y);
-      dctx.lineTo(w - 20, y);
-      dctx.stroke();
       dctx.fillText(`${m}m`, 22, y - 5);
     }
-    dctx.setLineDash([]);
 
     if (stroke.length === 0) return;
 
