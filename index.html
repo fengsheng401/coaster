@@ -1075,6 +1075,72 @@
     rockGroup.add(rocks);
   }
 
+  // 把若干已变换到位的 BufferGeometry 合并成一个（仅 position / normal / index），用于把多根细杆压成 1 个 draw call
+  function mergeGeometries(geos) {
+    let vCount = 0, iCount = 0;
+    geos.forEach(g => {
+      vCount += g.attributes.position.count;
+      iCount += g.index ? g.index.count : g.attributes.position.count;
+    });
+    const pos = new Float32Array(vCount * 3), nrm = new Float32Array(vCount * 3), idx = new Uint32Array(iCount);
+    let vo = 0, io = 0;
+    geos.forEach(g => {
+      pos.set(g.attributes.position.array, vo * 3);
+      nrm.set(g.attributes.normal.array, vo * 3);
+      if (g.index) {
+        const src = g.index.array;
+        for (let k = 0; k < src.length; k++) idx[io++] = src[k] + vo;
+      } else {
+        const c = g.attributes.position.count;
+        for (let k = 0; k < c; k++) idx[io++] = vo + k;
+      }
+      vo += g.attributes.position.count;
+    });
+    const out = new THREE.BufferGeometry();
+    out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    out.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+    out.setIndex(new THREE.BufferAttribute(idx, 1));
+    return out;
+  }
+
+  // 在两点之间生成一根细圆柱（两端不封口，端口藏在别的部件里）
+  function makeStrutGeometry(a, b, radius, segs = 5) {
+    const dir = new THREE.Vector3().subVectors(b, a);
+    const len = dir.length();
+    const geo = new THREE.CylinderGeometry(radius, radius, len, segs, 1, true);
+    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+    const mid = new THREE.Vector3().addVectors(a, b).multiplyScalar(0.5);
+    geo.applyMatrix4(new THREE.Matrix4().compose(mid, q, new THREE.Vector3(1, 1, 1)));
+    return geo;
+  }
+
+  // 生成一块「三边固定、中间鼓起」的弧面三角帆：按重心坐标细分三角形，
+  // 鼓起量 = bulge * 27 * wA*wB*wC（三条边上恒为 0，重心处达到 bulge）
+  function makeBulgedSailGeometry(ax, ay, bx, by, cx, cy, bulge, n) {
+    const pos = [], idx = [], map = new Map();
+    const vid = (i, j) => {
+      const key = i * 1000 + j;
+      if (!map.has(key)) {
+        const wB = i / n, wC = j / n, wA = 1 - wB - wC;
+        map.set(key, pos.length / 3);
+        pos.push(ax * wA + bx * wB + cx * wC, ay * wA + by * wB + cy * wC, bulge * 27 * wA * wB * wC);
+      }
+      return map.get(key);
+    };
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j < n - i; j++) {
+        const p00 = vid(i, j), p10 = vid(i + 1, j), p01 = vid(i, j + 1);
+        idx.push(p00, p10, p01);
+        if (j < n - i - 1) idx.push(p10, vid(i + 1, j + 1), p01);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    return geo;
+  }
+
   // 远景热气球（赋予绝佳高空比例尺和惊喜感）
   const balloons = [];
   (function buildBalloons() {
@@ -1115,6 +1181,14 @@
       basket.position.y = -4.0;
       g.add(basket);
 
+      // 吊篮四角到球囊底口（裙边下沿）的 4 根细缆绳，合并成单个网格（1 个 draw call），消除吊篮浮空断接
+      const ropeGeos = [[1, 1], [1, -1], [-1, -1], [-1, 1]].map(([sx, sz]) => makeStrutGeometry(
+        new THREE.Vector3(sx * 0.99, -1.4, sz * 0.99),
+        new THREE.Vector3(sx * 1.05, -3.15, sz * 1.05),
+        0.1
+      ));
+      g.add(new THREE.Mesh(mergeGeometries(ropeGeos), new THREE.MeshStandardMaterial({ color: toLinear(0x4a3f38), roughness: 0.9 })));
+
       g.position.set(-140 + i * 95, 58 + (i % 2) * 24, -105 - (i % 3) * 32);
       g.userData = { baseY: g.position.y, phase: i * 1.7, speed: 0.8 + i * 0.2 };
       scene.add(g);
@@ -1133,9 +1207,8 @@
       hull.position.y = 0.35;
       const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 6.2, 6), hullMat);
       mast.position.set(0.2, 3.4, 0);
-      const sailShape = new THREE.Shape();
-      sailShape.moveTo(0, 0); sailShape.lineTo(0, 5.2); sailShape.lineTo(-2.7, 0.2); sailShape.closePath();
-      const sail = new THREE.Mesh(new THREE.ShapeGeometry(sailShape), sailMat);
+      // 轻微鼓起的弧面三角帆（保持双面材质），替代原先完全平板的 ShapeGeometry
+      const sail = new THREE.Mesh(makeBulgedSailGeometry(0, 0, 0, 5.2, -2.7, 0.2, 0.55, 8), sailMat);
       sail.position.set(0.15, 1.2, 0);
       b.add(hull, mast, sail);
       b.position.set(-90 + i * 95, WATER_Y + 0.05, (i === 1 ? 26 : -26));
@@ -1832,6 +1905,19 @@
     const sideWheelGeo = new THREE.CylinderGeometry(0.14, 0.14, 0.14, 8);
     const barGeo = new THREE.CylinderGeometry(0.052, 0.052, 1.56, 8);
 
+    // 细节强化：装饰腰线、侧扶手、低模乘客
+    const accentMat = new THREE.MeshStandardMaterial({ color: toLinear(0xf59e0b), metalness: 0.62, roughness: 0.3 });
+    const torsoMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82 });
+    const headMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7 });
+    const waistGeo = new THREE.BoxGeometry(2.26, 0.06, 2.02);          // 腰线：比裙边每侧外凸 3cm 的金色饰条
+    const handrailGeo = new THREE.CylinderGeometry(0.045, 0.045, 1.86, 8);
+    const handrailPostGeo = new THREE.CylinderGeometry(0.04, 0.04, 0.37, 6);
+    const torsoGeo = new THREE.BoxGeometry(0.30, 0.62, 0.38);
+    const headGeo = new THREE.SphereGeometry(0.155, 10, 8);
+    const SHIRT_COLORS = [0xe11d48, 0x0284c7, 0x16a34a, 0xf59e0b, 0x7c3aed, 0x0d9488, 0xf97316, 0xdb2777];
+    const SKIN_TONES = [0xf1c27d, 0xe0ac69, 0xc68642, 0x8d5524];
+    const SEAT_Z = [-0.66, -0.22, 0.22, 0.66];
+
     for (let i = 0; i < CAR_COUNT; i++) {
       const car = new THREE.Group();
       const isHead = i === 0, isTail = i === CAR_COUNT - 1;
@@ -1845,6 +1931,11 @@
       skirt.position.y = 0.82; skirt.castShadow = true;
       car.add(skirt);
 
+      // 金色装饰腰线（环绕裙边一周）
+      const waist = new THREE.Mesh(waistGeo, accentMat);
+      waist.position.y = 0.82;
+      car.add(waist);
+
       // 座椅靠背
       const back = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.96, 1.72), seatMat);
       back.position.set(isTail ? 0.82 : -0.82, 1.24, 0);
@@ -1856,6 +1947,44 @@
       bar.rotation.x = Math.PI / 2;
       bar.position.set(isTail ? -0.45 : 0.45, 1.20, 0);
       car.add(bar);
+
+      // 两侧扶手：横杆 + 两根立柱（高度 1.10m，远低于第一人称相机视线高度 2.08m，不会遮挡视野）
+      for (const side of [-1, 1]) {
+        const rail = new THREE.Mesh(handrailGeo, chromeMat);
+        rail.rotation.z = Math.PI / 2;
+        rail.position.set(0, 1.10, side * 1.0);
+        car.add(rail);
+        for (const px of [-0.85, 0.85]) {
+          const post = new THREE.Mesh(handrailPostGeo, chromeMat);
+          post.position.set(px, 0.915, side * 1.0);
+          car.add(post);
+        }
+      }
+
+      // 低模乘客（简模头 + 身，每车 4 位）。落座位置在座椅靠背与安全压杆之间，
+      // 始终位于第一人称相机（车体局部 x = ±0.25）的后方，因此不会进入第一人称视野。
+      const seatX = isTail ? 0.35 : -0.35;
+      const torsos = new THREE.InstancedMesh(torsoGeo, torsoMat, SEAT_Z.length);
+      const heads = new THREE.InstancedMesh(headGeo, headMat, SEAT_Z.length);
+      const pm = new THREE.Matrix4(), pv = new THREE.Vector3(), pq = new THREE.Quaternion(), ps = new THREE.Vector3();
+      const pcol = new THREE.Color();
+      SEAT_Z.forEach((sz, k) => {
+        const tall = 0.94 + ((i * 7 + k * 13) % 5) * 0.03;      // 0.94~1.06 的身高差，避免整排一模一样
+        pq.setFromAxisAngle(new THREE.Vector3(0, 1, 0), ((i * 5 + k * 11) % 7 - 3) * 0.06);
+        ps.set(1, tall, 1);
+        pv.set(seatX, 0.73 + 0.31 * tall, sz);
+        pm.compose(pv, pq, ps); torsos.setMatrixAt(k, pm);
+        pv.set(seatX, 0.73 + 0.62 * tall + 0.17, sz);
+        pm.compose(pv, pq, ps); heads.setMatrixAt(k, pm);
+        pcol.setHex(SHIRT_COLORS[(i * 3 + k * 5) % SHIRT_COLORS.length]).convertSRGBToLinear();
+        torsos.setColorAt(k, pcol);
+        pcol.setHex(SKIN_TONES[(i * 2 + k * 3) % SKIN_TONES.length]).convertSRGBToLinear();
+        heads.setColorAt(k, pcol);
+      });
+      torsos.instanceMatrix.needsUpdate = heads.instanceMatrix.needsUpdate = true;
+      if (torsos.instanceColor) torsos.instanceColor.needsUpdate = true;
+      if (heads.instanceColor) heads.instanceColor.needsUpdate = true;
+      car.add(torsos, heads);
 
       // 车头/车尾对称流线型导流罩，确保往返两个方向都有酷炫前瞻视角！
       if (isHead || isTail) {
