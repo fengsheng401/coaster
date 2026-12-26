@@ -539,7 +539,7 @@
 
   // ===================== 渲染器、场景与灯光 =====================
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -825,11 +825,12 @@
         vec3 H = normalize(L + V);
 
         float dist = length(cameraPosition - vWorldPos);
-        // 远景衰减并限制镜面高光峰值，避免拉远后高频波纹亚像素走样触发辉光闪白
+        // 远景衰减高频波纹与镜面高光，消除拉远后的亚像素闪烁与辉光白闪
+        float waveFade = 1.0 / (1.0 + dist * 0.008);
         float specFade = 1.0 / (1.0 + dist * 0.0045);
         float fresnel = pow(1.0 - max(dot(n, V), 0.0), 3.6);
         float spec = min(0.95, pow(max(dot(n, H), 0.0), 160.0) * 1.45 * specFade);
-        float sheen = pow(max(dot(n, H), 0.0), 18.0) * 0.22 * specFade;
+        float sheen = pow(max(dot(n, H), 0.0), 18.0) * 0.22 * waveFade;
 
         // 岸边微浪浅水色渐变
         float edge = clamp(abs(p.y) / 38.0, 0.0, 1.0);
@@ -852,9 +853,9 @@
   scene.add(waterMesh);
 
   // 湖面真实平面倒影：Reflector 把整个场景镜像渲染到贴图（带斜裁剪，湖底不会入镜），
-  // 上面的波纹 shader 以半透明方式叠在倒影之上
+  // 上面的波纹 shader 以半透明方式叠在倒影之上。512x512 贴图可省掉 3/4 倒影填充开销并柔和远景细轨倒影闪烁
   const waterReflector = new THREE.Reflector(new THREE.PlaneGeometry(1400, 520), {
-    textureWidth: 1024, textureHeight: 1024, clipBias: 0.003
+    textureWidth: 512, textureHeight: 512, clipBias: 0.008
   });
   waterReflector.rotation.x = -Math.PI / 2;
   waterReflector.position.y = WATER_Y;
@@ -1829,7 +1830,7 @@
   window.addEventListener('pointerup', () => { orbit.dragging = false; });
   renderer.domElement.addEventListener('wheel', e => {
     if (viewMode !== 'orbit' || appMode !== 'ride') return;
-    orbit.radius = Math.max(24, Math.min(460, orbit.radius + e.deltaY * 0.14));
+    orbit.radius = Math.max(24, Math.min(360, orbit.radius + e.deltaY * 0.14));
   }, { passive: true });
 
   // ===================== 状态机与模式切换 =====================
