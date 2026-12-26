@@ -1,11 +1,11 @@
-// 对 page/index.html 的内联主脚本做语法检查（不改任何文件）。
+// 对 index.html 的内联主脚本做语法检查（不改任何文件）。
 // 用法：node tools/check_syntax.js
 const fs = require("fs");
 const path = require("path");
 const os = require("os");
 const { execFileSync } = require("child_process");
 
-const htmlPath = path.join(__dirname, "..", "page", "index.html");
+const htmlPath = path.join(__dirname, "..", "index.html");
 const html = fs.readFileSync(htmlPath, "utf8");
 const re = /<script>([\s\S]*?)<\/script>/g;
 let m, n = 0, lastErr = null;

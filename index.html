@@ -342,8 +342,8 @@
       cloudColor: 0xffffff, cloudOpacity: 0.72, aurora: 0.0, stars: 0.0,
       railColor: 0xd62839, railEmissive: 0x000000, spineColor: 0xf4f6f8,
       exposure: 1.08, headlight: 0.0,
-      // 辉光阈值取"比该主题下雪地最高亮度（实测约 0.92）略高"，保证只有太阳 / 湖面日光闪斑泛光
-      bloomStrength: 0.3, bloomRadius: 0.4, bloomThreshold: 0.93
+      // 辉光阈值相对雪地最高亮度留出充足余量（配合加宽 smoothWidth），避免拉远视角雪原/雾气越过阈值引发整片白闪
+      bloomStrength: 0.24, bloomRadius: 0.38, bloomThreshold: 0.96
     },
     sunset: {
       dark: true,
@@ -356,8 +356,8 @@
       cloudColor: 0xffc8a2, cloudOpacity: 0.56, aurora: 0.0, stars: 0.15,
       railColor: 0xe63946, railEmissive: 0x3d080c, spineColor: 0xede7e3,
       exposure: 1.05, headlight: 0.55,
-      // 雪地最高亮度实测约 0.88；阈值 0.90 只留落日 / 湖面余晖 / 车灯
-      bloomStrength: 0.5, bloomRadius: 0.5, bloomThreshold: 0.90
+      // 雪地最高亮度实测约 0.88；留出余量只让落日 / 湖面余晖 / 车灯柔和泛光
+      bloomStrength: 0.38, bloomRadius: 0.45, bloomThreshold: 0.94
     },
     night: {
       dark: true,
@@ -370,8 +370,8 @@
       cloudColor: 0x284369, cloudOpacity: 0.28, aurora: 1.0, stars: 1.0,
       railColor: 0x38bdf8, railEmissive: 0x0284c7, spineColor: 0x334155,
       exposure: 1.15, headlight: 2.2,
-      // 雪地最高亮度实测约 0.78；阈值 0.82 只留月亮 / 月光湖面反光 / 车灯照亮的轨体，辉光最强
-      bloomStrength: 0.85, bloomRadius: 0.5, bloomThreshold: 0.82
+      // 雪地最高亮度实测约 0.78；留出余量只让月亮 / 月光反光 / 车灯照亮处泛光
+      bloomStrength: 0.68, bloomRadius: 0.48, bloomThreshold: 0.88
     }
   };
   let currentThemeKey = 'alpine';
@@ -566,7 +566,9 @@
   composer.setPixelRatio(renderer.getPixelRatio());
   composer.renderTarget1.samples = 4;
   composer.addPass(new THREE.RenderPass(scene, camera));
-  const bloomPass = new THREE.UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.3, 0.5, 0.9);
+  const bloomPass = new THREE.UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.24, 0.38, 0.96);
+  // r128 默认 smoothWidth=0.01 过于陡峭，在 8-bit sRGB 缓冲中易导致阈值附近的雪原/雾气整片闪白；加宽过渡带使其柔和
+  bloomPass.highPassUniforms.smoothWidth.value = 0.12;
   composer.addPass(bloomPass);
   composer.addPass(new THREE.ShaderPass(THREE.CopyShader));
 
@@ -786,6 +788,10 @@
 
   const waterMat = new THREE.ShaderMaterial({
     transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
     uniforms: waterUniforms,
     vertexShader: `
       varying vec3 vWorldPos;
@@ -818,9 +824,12 @@
         vec3 L = normalize(uSunDir);
         vec3 H = normalize(L + V);
 
+        float dist = length(cameraPosition - vWorldPos);
+        // 远景衰减并限制镜面高光峰值，避免拉远后高频波纹亚像素走样触发辉光闪白
+        float specFade = 1.0 / (1.0 + dist * 0.0045);
         float fresnel = pow(1.0 - max(dot(n, V), 0.0), 3.6);
-        float spec = pow(max(dot(n, H), 0.0), 160.0) * 1.85;
-        float sheen = pow(max(dot(n, H), 0.0), 18.0) * 0.22;
+        float spec = min(0.95, pow(max(dot(n, H), 0.0), 160.0) * 1.45 * specFade);
+        float sheen = pow(max(dot(n, H), 0.0), 18.0) * 0.22 * specFade;
 
         // 岸边微浪浅水色渐变
         float edge = clamp(abs(p.y) / 38.0, 0.0, 1.0);
@@ -828,7 +837,6 @@
         col = mix(col, uFogCol, fresnel * 0.5);
         col += uSunCol * (spec + sheen);
 
-        float dist = length(cameraPosition - vWorldPos);
         float fog = 1.0 - exp(-pow(dist * uFogDensity, 2.0));
         col = mix(col, uFogCol, clamp(fog, 0.0, 1.0));
         gl_FragColor = vec4(col, mix(0.80, 0.22, fresnel));
@@ -837,7 +845,7 @@
   });
   const waterMesh = new THREE.Mesh(new THREE.PlaneGeometry(1400, 520, 1, 1), waterMat);
   waterMesh.rotation.x = -Math.PI / 2;
-  waterMesh.position.y = WATER_Y + 0.02;
+  waterMesh.position.y = WATER_Y + 0.06;
   // 波纹层只给主相机看（layer 1），倒影 pass 的虚拟相机不会把它画进倒影里
   waterMesh.layers.set(1);
   camera.layers.enable(1);
@@ -1202,11 +1210,11 @@
 
   function detectLoops2D(pts) {
     const hits = [];
-    for (let i = 0; i < pts.length - 14; i++) {
-      for (let j = i + 12; j < pts.length - 1; j++) {
+    for (let i = 0; i < pts.length - 10; i++) {
+      for (let j = i + 8; j < pts.length - 1; j++) {
         if (segmentsIntersect2D(pts[i], pts[i + 1], pts[j], pts[j + 1])) {
           // 合并同一个回环簇的邻近交点
-          if (!hits.some(h => Math.abs(h.i - i) < 10 && Math.abs(h.j - j) < 10)) {
+          if (!hits.some(h => Math.abs(h.i - i) < 7 && Math.abs(h.j - j) < 7)) {
             hits.push({ i, j });
           }
         }
@@ -1257,7 +1265,9 @@
       const end = lp.j;
       const span = Math.max(1, end - start);
       for (let k = 0; k < pts.length; k++) {
-        const t = Math.min(1, Math.max(0, (k - start) / span));
+        // 把 Z 向错层过渡集中到回环顶部区间 [0.22, 0.78]，入口/出口底部各留平缓平台，保证小圆圈回环交叉段也能拉开完整间距
+        const tRaw = (k - start) / span;
+        const t = Math.min(1, Math.max(0, (tRaw - 0.22) / 0.56));
         zs[k] += LOOP_Z_STEP * (0.5 - 0.5 * Math.cos(Math.PI * t));
       }
     }
