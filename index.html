@@ -330,18 +330,23 @@
   }
 
   // ===================== 天气主题配置 =====================
+  // 颜色一律按 sRGB 选色。r128 未开启色彩管理：受光材质（MeshStandardMaterial）会把颜色当线性值参与光照，
+  // 再经 ACES + sRGB 编码输出，于是整体偏亮偏灰发白。修正方式是把「选定的 sRGB 颜色」统一转成线性后再交给
+  // 受光材质与灯光（见下方 toLinear）；天空球 / 水面是自写着色器直接输出、雾在编码之后混合，这三者保持 sRGB 原值。
+  const toLinear = hex => new THREE.Color(hex).convertSRGBToLinear();
+
   const THEMES = {
     alpine: {
       dark: false,
-      skyTop: 0x1d6ec2, skyMid: 0x76b8ec, skyHor: 0xeaf4fa, skyGround: 0xbed8e6,
+      skyTop: 0x1a66bd, skyMid: 0x6fb2ea, skyHor: 0xe4f1fa, skyGround: 0xbed8e6,
       sunColor: 0xfff5d6, sunDir: new THREE.Vector3(0.45, 0.36, -0.82).normalize(),
-      sunDiscColor: 0xfffbe6, sunIntensity: 1.55,
-      hemiSky: 0xdff1ff, hemiGround: 0x4f7848, hemiIntensity: 0.9,
-      fogColor: 0xcbe3f2, fogDensity: 0.00105,
+      sunDiscColor: 0xfffbe6, sunIntensity: 2.25,
+      hemiSky: 0xcfe6ff, hemiGround: 0x4f7848, hemiIntensity: 0.62,
+      fogColor: 0xbcd9ee, fogDensity: 0.00072,
       waterDeep: 0x0b5d7a, waterShallow: 0x269fb5, waterSun: 0xfff5d6,
       cloudColor: 0xffffff, cloudOpacity: 0.72, aurora: 0.0, stars: 0.0,
       railColor: 0xd62839, railEmissive: 0x000000, spineColor: 0xf4f6f8,
-      exposure: 1.08, headlight: 0.0,
+      exposure: 1.15, headlight: 0.0,
       // 辉光阈值相对雪地最高亮度留出充足余量（配合加宽 smoothWidth），避免拉远视角雪原/雾气越过阈值引发整片白闪
       bloomStrength: 0.24, bloomRadius: 0.38, bloomThreshold: 0.96
     },
@@ -349,13 +354,13 @@
       dark: true,
       skyTop: 0x1f2854, skyMid: 0x8b4c70, skyHor: 0xffa05b, skyGround: 0x3b2c3d,
       sunColor: 0xffc785, sunDir: new THREE.Vector3(0.28, 0.14, -0.95).normalize(),
-      sunDiscColor: 0xffdf9e, sunIntensity: 1.65,
-      hemiSky: 0xffb38a, hemiGround: 0x2e2a3b, hemiIntensity: 0.85,
-      fogColor: 0xbf7d6d, fogDensity: 0.00118,
+      sunDiscColor: 0xffdf9e, sunIntensity: 2.5,
+      hemiSky: 0xffb38a, hemiGround: 0x2e2a3b, hemiIntensity: 1.15,
+      fogColor: 0xbf7d6d, fogDensity: 0.00102,
       waterDeep: 0x132c4f, waterShallow: 0x7a4f66, waterSun: 0xffd089,
       cloudColor: 0xffc8a2, cloudOpacity: 0.56, aurora: 0.0, stars: 0.15,
       railColor: 0xe63946, railEmissive: 0x3d080c, spineColor: 0xede7e3,
-      exposure: 1.05, headlight: 0.55,
+      exposure: 1.12, headlight: 0.55,
       // 雪地最高亮度实测约 0.88；留出余量只让落日 / 湖面余晖 / 车灯柔和泛光
       bloomStrength: 0.38, bloomRadius: 0.45, bloomThreshold: 0.94
     },
@@ -363,13 +368,13 @@
       dark: true,
       skyTop: 0x030816, skyMid: 0x091734, skyHor: 0x173153, skyGround: 0x050a14,
       sunColor: 0xa7d3ff, sunDir: new THREE.Vector3(-0.35, 0.42, -0.84).normalize(),
-      sunDiscColor: 0xdceeff, sunIntensity: 1.0,
-      hemiSky: 0x336699, hemiGround: 0x0a1420, hemiIntensity: 0.9,
-      fogColor: 0x0b1628, fogDensity: 0.00135,
+      sunDiscColor: 0xdceeff, sunIntensity: 1.45,
+      hemiSky: 0x336699, hemiGround: 0x0a1420, hemiIntensity: 1.62,
+      fogColor: 0x0b1628, fogDensity: 0.00118,
       waterDeep: 0x041022, waterShallow: 0x0c344a, waterSun: 0x99d9ea,
       cloudColor: 0x284369, cloudOpacity: 0.28, aurora: 1.0, stars: 1.0,
       railColor: 0x38bdf8, railEmissive: 0x0284c7, spineColor: 0x334155,
-      exposure: 1.15, headlight: 2.2,
+      exposure: 1.2, headlight: 2.2,
       // 雪地最高亮度实测约 0.78；留出余量只让月亮 / 月光反光 / 车灯照亮处泛光
       bloomStrength: 0.68, bloomRadius: 0.48, bloomThreshold: 0.88
     }
@@ -658,9 +663,9 @@
           vec2 uv = d.xz / (h + 0.14) * 1.15 + vec2(uTime * 0.012, uTime * 0.004);
           float c1 = fbm(uv);
           float c2 = noise(uv * 2.1 - vec2(uTime * 0.008, 0.0));
-          float cloud = smoothstep(0.47, 0.78, c1 * 0.78 + c2 * 0.30);
+          float cloud = smoothstep(0.45, 0.74, c1 * 0.78 + c2 * 0.30);
           float fade = smoothstep(0.02, 0.22, h) * (1.0 - smoothstep(0.75, 0.98, h) * 0.25);
-          vec3 cloudShade = mix(uCloudColor * 0.82, uCloudColor * 1.06 + uSunColor * 0.18, pow(sunDot, 4.0) * 0.6 + 0.4);
+          vec3 cloudShade = mix(uCloudColor * 0.76, uCloudColor * 1.05 + uSunColor * 0.16, pow(sunDot, 4.0) * 0.6 + 0.4);
           col = mix(col, cloudShade, cloud * fade * uCloudOpacity);
         }
 
@@ -696,7 +701,13 @@
       const envScene = new THREE.Scene();
       const envSky = new THREE.Mesh(new THREE.SphereGeometry(100, 16, 12), skyShaderMat);
       envScene.add(envSky);
+      // PMREM 内部以线性辐照度使用天色（无色调映射、无 sRGB 编码），因此烘焙期间临时把 sRGB 天色转成线性，
+      // 否则环境光/反射会整体偏亮，把山体与金属件洗白；烘焙完立即还原，画面上屏仍用 sRGB 原值
+      const envKeys = ['uTop', 'uMid', 'uHor', 'uGround', 'uSunColor', 'uCloudColor'];
+      const saved = envKeys.map(k => skyUniforms[k].value.clone());
+      envKeys.forEach(k => skyUniforms[k].value.convertSRGBToLinear());
       const rt = pmremGenerator.fromScene(envScene, 0.04);
+      envKeys.forEach((k, i) => skyUniforms[k].value.copy(saved[i]));
       if (currentEnvRT) currentEnvRT.dispose();
       currentEnvRT = rt;
       scene.environment = rt.texture;
@@ -735,12 +746,13 @@
     const nrm = geo.attributes.normal;
     const colors = new Float32Array(pos.count * 3);
     const col = new THREE.Color();
-    const cSand = new THREE.Color(0xcab68c);
-    const cBed = new THREE.Color(0x286b76);
-    const cGrassA = new THREE.Color(0x4d8b46);
-    const cGrassB = new THREE.Color(0x6d9c4f);
-    const cRock = new THREE.Color(0x6a727a);
-    const cSnow = new THREE.Color(0xf2f6fa);
+    // 调色板先一次性 sRGB→线性，之后的 lerp 全程在线性空间进行（只转换一次，避免二次转换）
+    const cSand = new THREE.Color(0xcab68c).convertSRGBToLinear();
+    const cBed = new THREE.Color(0x286b76).convertSRGBToLinear();
+    const cGrassA = new THREE.Color(0x4d8b46).convertSRGBToLinear();
+    const cGrassB = new THREE.Color(0x6d9c4f).convertSRGBToLinear();
+    const cRock = new THREE.Color(0x6a727a).convertSRGBToLinear();
+    const cSnow = new THREE.Color(0xf2f6fa).convertSRGBToLinear();
 
     for (let i = 0; i < pos.count; i++) {
       const y = pos.getY(i), ny = nrm.getY(i);
@@ -878,7 +890,7 @@
     return { trunkGeo, crown1Geo, crown2Geo };
   }
   const pineProto = buildPinePrototype();
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6b4a33, roughness: 0.95 });
+  const trunkMat = new THREE.MeshStandardMaterial({ color: toLinear(0x6b4a33), roughness: 0.95 });
   const leafMat1 = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88, flatShading: true });
   const leafMat2 = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88, flatShading: true });
 
@@ -928,9 +940,9 @@
       m.compose(v, q, sc); c2.setMatrixAt(i, m);
 
       const h = 0.28 + Math.random() * 0.08;
-      col.setHSL(h, 0.42, 0.24 + Math.random() * 0.09);
+      col.setHSL(h, 0.42, 0.24 + Math.random() * 0.09).convertSRGBToLinear();
       c1.setColorAt(i, col);
-      col.setHSL(h + 0.01, 0.45, 0.30 + Math.random() * 0.10);
+      col.setHSL(h + 0.01, 0.45, 0.30 + Math.random() * 0.10).convertSRGBToLinear();
       c2.setColorAt(i, col);
     });
     trunks.instanceMatrix.needsUpdate = c1.instanceMatrix.needsUpdate = c2.instanceMatrix.needsUpdate = true;
@@ -953,13 +965,13 @@
       const [cA, cB] = palettes[i];
       const envGeo = new THREE.SphereGeometry(6.8, 16, 12);
       envGeo.scale(1, 1.24, 1);
-      const env = new THREE.Mesh(envGeo, new THREE.MeshStandardMaterial({ color: cA, roughness: 0.72 }));
+      const env = new THREE.Mesh(envGeo, new THREE.MeshStandardMaterial({ color: toLinear(cA), roughness: 0.72 }));
       env.position.y = 8;
       g.add(env);
 
       const stripe = new THREE.Mesh(
         new THREE.TorusGeometry(6.75, 0.85, 8, 18),
-        new THREE.MeshStandardMaterial({ color: cB, roughness: 0.7 })
+        new THREE.MeshStandardMaterial({ color: toLinear(cB), roughness: 0.7 })
       );
       stripe.rotation.x = Math.PI / 2;
       stripe.position.y = 8;
@@ -967,14 +979,14 @@
 
       const skirt = new THREE.Mesh(
         new THREE.CylinderGeometry(3.2, 1.4, 3.2, 10),
-        new THREE.MeshStandardMaterial({ color: cB, roughness: 0.78 })
+        new THREE.MeshStandardMaterial({ color: toLinear(cB), roughness: 0.78 })
       );
       skirt.position.y = 0.2;
       g.add(skirt);
 
       const basket = new THREE.Mesh(
         new THREE.BoxGeometry(2.1, 1.7, 2.1),
-        new THREE.MeshStandardMaterial({ color: 0x7c4d2b, roughness: 0.9 })
+        new THREE.MeshStandardMaterial({ color: toLinear(0x7c4d2b), roughness: 0.9 })
       );
       basket.position.y = -4.0;
       g.add(basket);
@@ -989,7 +1001,7 @@
   // 湖面远景帆船
   const boats = [];
   (function buildBoats() {
-    const hullMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 });
+    const hullMat = new THREE.MeshStandardMaterial({ color: toLinear(0xf8fafc), roughness: 0.4 });
     const sailMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.65, side: THREE.DoubleSide });
     for (let i = 0; i < 3; i++) {
       const b = new THREE.Group();
@@ -1011,13 +1023,13 @@
   })();
 
   // ===================== 轨道材质与自定义扫掠建模（零翻转、零穿模） =====================
-  const railMat = new THREE.MeshStandardMaterial({ color: 0xd62839, metalness: 0.68, roughness: 0.26 });
-  const spineMat = new THREE.MeshStandardMaterial({ color: 0xf4f6f8, metalness: 0.38, roughness: 0.36 });
-  const tieMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.55, roughness: 0.38 });
-  const pillarMat = new THREE.MeshStandardMaterial({ color: 0xdbe3ea, metalness: 0.32, roughness: 0.48 });
-  const footingMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.88, metalness: 0.08 });
-  const stationDeckMat = new THREE.MeshStandardMaterial({ color: 0x7c5438, roughness: 0.86 });
-  const stationRoofMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.55, metalness: 0.3 });
+  const railMat = new THREE.MeshStandardMaterial({ color: toLinear(0xd62839), metalness: 0.68, roughness: 0.26 });
+  const spineMat = new THREE.MeshStandardMaterial({ color: toLinear(0xf4f6f8), metalness: 0.38, roughness: 0.36 });
+  const tieMat = new THREE.MeshStandardMaterial({ color: toLinear(0xe2e8f0), metalness: 0.55, roughness: 0.38 });
+  const pillarMat = new THREE.MeshStandardMaterial({ color: toLinear(0xdbe3ea), metalness: 0.32, roughness: 0.48 });
+  const footingMat = new THREE.MeshStandardMaterial({ color: toLinear(0x94a3b8), roughness: 0.88, metalness: 0.08 });
+  const stationDeckMat = new THREE.MeshStandardMaterial({ color: toLinear(0x7c5438), roughness: 0.86 });
+  const stationRoofMat = new THREE.MeshStandardMaterial({ color: toLinear(0x334155), roughness: 0.55, metalness: 0.3 });
   const foamRingMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.42, side: THREE.DoubleSide });
 
   // 应用天气主题到所有材质、天空、灯光、水面
@@ -1047,20 +1059,21 @@
     waterUniforms.uFogCol.value.setHex(t.fogColor);
     waterUniforms.uFogDensity.value = t.fogDensity;
 
-    sunLight.color.setHex(t.sunColor);
+    sunLight.color.setHex(t.sunColor).convertSRGBToLinear();
     sunLight.intensity = t.sunIntensity;
-    hemiLight.color.setHex(t.hemiSky);
-    hemiLight.groundColor.setHex(t.hemiGround);
+    hemiLight.color.setHex(t.hemiSky).convertSRGBToLinear();
+    hemiLight.groundColor.setHex(t.hemiGround).convertSRGBToLinear();
     hemiLight.intensity = t.hemiIntensity;
 
+    // 雾在 r128 的片元管线里位于 tonemapping + encodings 之后混合，因此雾色保持 sRGB 原值（与天空/水面一致）
     scene.fog.color.setHex(t.fogColor);
     scene.fog.density = t.fogDensity;
     renderer.toneMappingExposure = t.exposure;
 
-    railMat.color.setHex(t.railColor);
-    railMat.emissive.setHex(t.railEmissive);
+    railMat.color.setHex(t.railColor).convertSRGBToLinear();
+    railMat.emissive.setHex(t.railEmissive).convertSRGBToLinear();
     railMat.emissiveIntensity = key === 'night' ? 0.55 : 0.25;
-    spineMat.color.setHex(t.spineColor);
+    spineMat.color.setHex(t.spineColor).convertSRGBToLinear();
 
     headLightBeam.intensity = t.headlight;
     tailLightBeam.intensity = t.headlight * 0.7;
@@ -1673,18 +1686,18 @@
 
   // ===================== 精密四节流线型列车（含真轮组转向架 + 前后双车头） =====================
   const cars = [];
-  const headLightBeam = new THREE.SpotLight(0xfff4cc, 0, 110, Math.PI / 5.5, 0.45, 1.2);
-  const tailLightBeam = new THREE.SpotLight(0xff4455, 0, 75, Math.PI / 5.5, 0.5, 1.4);
+  const headLightBeam = new THREE.SpotLight(toLinear(0xfff4cc), 0, 110, Math.PI / 5.5, 0.45, 1.2);
+  const tailLightBeam = new THREE.SpotLight(toLinear(0xff4455), 0, 75, Math.PI / 5.5, 0.5, 1.4);
 
   (function buildTrain() {
-    const shellWhite = new THREE.MeshStandardMaterial({ color: 0xf8fafc, metalness: 0.45, roughness: 0.22 });
-    const shellRed = new THREE.MeshStandardMaterial({ color: 0xe11d48, metalness: 0.52, roughness: 0.22 });
-    const glassMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.9, roughness: 0.12 });
-    const seatMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 });
-    const chromeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.9, roughness: 0.18 });
-    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.65, roughness: 0.42 });
-    const lampWhite = new THREE.MeshBasicMaterial({ color: 0xfffce0 });
-    const lampRed = new THREE.MeshBasicMaterial({ color: 0xff3b5c });
+    const shellWhite = new THREE.MeshStandardMaterial({ color: toLinear(0xf8fafc), metalness: 0.45, roughness: 0.22 });
+    const shellRed = new THREE.MeshStandardMaterial({ color: toLinear(0xe11d48), metalness: 0.52, roughness: 0.22 });
+    const glassMat = new THREE.MeshStandardMaterial({ color: toLinear(0x0f172a), metalness: 0.9, roughness: 0.12 });
+    const seatMat = new THREE.MeshStandardMaterial({ color: toLinear(0x1e293b), roughness: 0.85 });
+    const chromeMat = new THREE.MeshStandardMaterial({ color: toLinear(0xe2e8f0), metalness: 0.9, roughness: 0.18 });
+    const wheelMat = new THREE.MeshStandardMaterial({ color: toLinear(0x334155), metalness: 0.65, roughness: 0.42 });
+    const lampWhite = new THREE.MeshBasicMaterial({ color: toLinear(0xfffce0) });
+    const lampRed = new THREE.MeshBasicMaterial({ color: toLinear(0xff3b5c) });
 
     const chassisGeo = new THREE.BoxGeometry(2.45, 0.34, 1.92);
     const fairingGeo = new THREE.BoxGeometry(2.2, 0.38, 1.96);
@@ -1970,8 +1983,8 @@
   // 松手后由 finishStroke 的全量 buildTrack 替换。不触碰 curve / frames 等正式轨道状态，示范列车照常运行
   let previewGroup = null;
   const previewBounds = new THREE.Box3();   // 预览轨体包围盒，供画线模式相机取景
-  const previewMat = new THREE.MeshStandardMaterial({ color: 0xe11d48, metalness: 0.2, roughness: 0.4, transparent: true, opacity: 0.42, depthWrite: false });
-  const previewCoreMat = new THREE.MeshStandardMaterial({ color: 0xfff1f2, roughness: 0.5, transparent: true, opacity: 0.9, depthWrite: false });
+  const previewMat = new THREE.MeshStandardMaterial({ color: toLinear(0xe11d48), metalness: 0.2, roughness: 0.4, transparent: true, opacity: 0.42, depthWrite: false });
+  const previewCoreMat = new THREE.MeshStandardMaterial({ color: toLinear(0xfff1f2), roughness: 0.5, transparent: true, opacity: 0.9, depthWrite: false });
 
   function clearStrokePreview() {
     if (!previewGroup) return;
