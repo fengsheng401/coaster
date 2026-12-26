@@ -155,5 +155,5 @@ with zipfile.ZipFile(out_path) as z:
     d = z.read('word/document.xml').decode('utf-8')
     md.parseString(d)
     p, t = d.count('<w:p>'), d.count('<w:tbl>')
-    assert p > 60 and t == 9, (p, t)
+    assert p > 60 and t == 8, (p, t)
 print(f'written: {out_path}\nsize: {out_path.stat().st_size} bytes; paragraphs: {p}; tables: {t}')
