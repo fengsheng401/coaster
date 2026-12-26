@@ -517,7 +517,14 @@
     // 椭圆湖谷通道：X 轴宽敞供画线延伸，Z 轴适中让两岸翠岭形成绝佳电影景深
     const dx = Math.max(0, Math.abs(x) - 185);
     const dz = Math.max(0, Math.abs(z) - 34);
-    const distFromLake = Math.hypot(dx * 0.65, dz);
+    const dRaw = Math.hypot(dx * 0.65, dz);
+
+    // 湖岸线自然起伏：湖心（dRaw = 0，轨道所在的中轴走廊）完全不变，只在湖盆外缘按低频噪声把岸线内外推约 ±13m，
+    // 消除「规整矩形湖」的笔直切边与直角湖角。噪声频率取 0.009 / 0.016（周期约 110m / 62m），
+    // 远高于地形网格 11.8m 的采样间距，不会产生锯齿。改动后必须复核 MIN_CLEAR 与树木落点。
+    const wob = (noise2(x * 0.009 + 7.3, z * 0.009 - 2.1) - 0.5) * 1.5
+              + (noise2(x * 0.016 - 1.9, z * 0.016 + 5.2) - 0.5) * 0.7;
+    const distFromLake = dRaw <= 0 ? 0 : Math.max(0, dRaw + wob * 26 * Math.min(1, dRaw / 10));
 
     if (distFromLake <= 0.1) {
       return -2.4 + 0.6 * noise2(x * 0.03, z * 0.03);
@@ -829,6 +836,23 @@
              + cos(p.x * 0.45 + p.y * 0.38 - t * 2.1) * 0.15;
       }
 
+      // 与 getTerrainHeight() 完全同构的湖盆距离场（含岸线起伏噪声），让浅水色带紧贴真实岸线而不是矩形边
+      float hash2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }
+      float noise2(vec2 p) {
+        vec2 i = floor(p), f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash2(i), hash2(i + vec2(1.0, 0.0)), u.x),
+                   mix(hash2(i + vec2(0.0, 1.0)), hash2(i + vec2(1.0, 1.0)), u.x), u.y);
+      }
+      float lakeDist(vec2 q) {
+        float dx = max(0.0, abs(q.x) - 185.0);
+        float dz = max(0.0, abs(q.y) - 34.0);
+        float dRaw = length(vec2(dx * 0.65, dz));
+        float wob = (noise2(q * 0.009 + vec2(7.3, -2.1)) - 0.5) * 1.5
+                  + (noise2(q * 0.016 + vec2(-1.9, 5.2)) - 0.5) * 0.7;
+        return dRaw <= 0.0 ? 0.0 : max(0.0, dRaw + wob * 26.0 * min(1.0, dRaw / 10.0));
+      }
+
       void main() {
         vec2 p = vWorldPos.xz;
         float e = 0.6;
@@ -849,9 +873,9 @@
         float spec = min(0.95, pow(max(dot(n, H), 0.0), 160.0) * 1.45 * specFade);
         float sheen = pow(max(dot(n, H), 0.0), 18.0) * 0.22 * waveFade;
 
-        // 岸边微浪浅水色渐变
-        float edge = clamp(abs(p.y) / 38.0, 0.0, 1.0);
-        vec3 col = mix(uDeep, uShallow, edge * 0.55 + fresnel * 0.55);
+        // 岸边微浪浅水色渐变（沿真实岸线距离场，靠近岸线处转为浅水色）
+        float edge = clamp(lakeDist(p) / 18.0, 0.0, 1.0);
+        vec3 col = mix(uDeep, uShallow, edge * 0.62 + fresnel * 0.55);
         col = mix(col, uFogCol, fresnel * 0.5);
         col += uSunCol * (spec + sheen);
 
@@ -882,73 +906,173 @@
   const treeGroup = new THREE.Group();
   scene.add(treeGroup);
 
-  function buildPinePrototype() {
-    // 组合式两层树冠几何，远比单个光秃圆锥好看
-    const trunkGeo = new THREE.CylinderGeometry(0.24, 0.38, 2.6, 6);
-    const crown1Geo = new THREE.ConeGeometry(2.5, 5.2, 7);
-    const crown2Geo = new THREE.ConeGeometry(1.9, 4.6, 7);
-    return { trunkGeo, crown1Geo, crown2Geo };
-  }
-  const pineProto = buildPinePrototype();
+  // 三种针叶树变体：全部是「树干 + 若干层圆锥树冠」的组合几何，由 InstancedMesh 批量绘制
+  //   spruce：三层细长云杉，高而瘦、层次分明；cedar：矮壮雪松，冠幅宽；
+  //   pine  ：两层偏深色的松树，整棵树沿一条随机水平轴略微倾斜（不再根根笔直）
+  // 每层的 light 是该层树冠的 HSL 明度基准（越往上越亮），lean 是最大倾斜角（弧度）
+  const TREE_VARIANTS = [
+    {
+      trunkGeo: new THREE.CylinderGeometry(0.20, 0.34, 3.0, 6), trunkY: 1.2,
+      crowns: [
+        { geo: new THREE.ConeGeometry(2.10, 4.6, 7), y: 3.6, light: 0.24 },
+        { geo: new THREE.ConeGeometry(1.60, 4.0, 7), y: 6.4, light: 0.29 },
+        { geo: new THREE.ConeGeometry(1.05, 3.4, 7), y: 9.0, light: 0.34 }
+      ],
+      hue: 0.30, sat: 0.42, lean: 0.0
+    },
+    {
+      trunkGeo: new THREE.CylinderGeometry(0.30, 0.46, 2.0, 6), trunkY: 0.7,
+      crowns: [
+        { geo: new THREE.ConeGeometry(2.90, 4.2, 7), y: 3.0, light: 0.27 },
+        { geo: new THREE.ConeGeometry(2.10, 3.6, 7), y: 5.4, light: 0.32 }
+      ],
+      hue: 0.26, sat: 0.36, lean: 0.0
+    },
+    {
+      trunkGeo: new THREE.CylinderGeometry(0.26, 0.40, 3.4, 6), trunkY: 1.4,
+      crowns: [
+        { geo: new THREE.ConeGeometry(2.30, 4.4, 7), y: 4.4, light: 0.20 },
+        { geo: new THREE.ConeGeometry(1.50, 3.6, 7), y: 7.2, light: 0.25 }
+      ],
+      hue: 0.34, sat: 0.34, lean: 0.12
+    }
+  ];
   const trunkMat = new THREE.MeshStandardMaterial({ color: toLinear(0x6b4a33), roughness: 0.95 });
-  const leafMat1 = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88, flatShading: true });
-  const leafMat2 = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88, flatShading: true });
+  const leafMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88, flatShading: true });
 
   function scatterForest(samples) {
     while (treeGroup.children.length) treeGroup.remove(treeGroup.children[0]);
     const maxCount = 260;
     const pts = [];
     const rng = (a, b) => a + Math.random() * (b - a);
+    // 严格与所有轨道点保持 >= 18m 安全距离
+    const clearOfTrack = (x, z, minD) => {
+      for (let i = 0; i < samples.length; i += 4) {
+        if (Math.hypot(samples[i].x - x, samples[i].z - z) < minD) return false;
+      }
+      return true;
+    };
 
     for (let tries = 0; tries < 1800 && pts.length < maxCount; tries++) {
       const x = rng(-340, 340);
       const z = rng(38, 210) * (Math.random() < 0.5 ? -1 : 1);
       const y = getTerrainHeight(x, z);
       if (y < 1.8 || y > 46) continue;
+      if (!clearOfTrack(x, z, 18)) continue;
+      pts.push({ x, y, z, s: rng(0.75, 1.85), r: rng(0, Math.PI * 2), v: Math.floor(Math.random() * TREE_VARIANTS.length), lean: rng(-1, 1) });
+    }
 
-      // 严格与所有轨道点保持 >= 18m 安全距离
-      let tooClose = false;
-      for (let i = 0; i < samples.length; i += 4) {
-        if (Math.hypot(samples[i].x - x, samples[i].z - z) < 18) {
-          tooClose = true; break;
-        }
-      }
-      if (!tooClose) pts.push({ x, y, z, s: rng(0.75, 1.85), r: rng(0, Math.PI * 2) });
+    // 湖岸近景标志树：少量更高大的树落在岸外缓坡（|z| 46~92m），给近景增加构图纵深；同样严格避开轨道 >= 18m
+    for (let tries = 0; tries < 600 && pts.length < maxCount + 14; tries++) {
+      const x = rng(-300, 300);
+      const z = rng(46, 92) * (Math.random() < 0.5 ? -1 : 1);
+      const y = getTerrainHeight(x, z);
+      if (y < 2.4 || y > 20) continue;
+      if (!clearOfTrack(x, z, 18)) continue;
+      pts.push({ x, y, z, s: rng(2.05, 2.75), r: rng(0, Math.PI * 2), v: Math.floor(Math.random() * TREE_VARIANTS.length), lean: rng(-1, 1) });
     }
     if (!pts.length) return;
 
-    const trunks = new THREE.InstancedMesh(pineProto.trunkGeo, trunkMat, pts.length);
-    const c1 = new THREE.InstancedMesh(pineProto.crown1Geo, leafMat1, pts.length);
-    const c2 = new THREE.InstancedMesh(pineProto.crown2Geo, leafMat2, pts.length);
-    trunks.frustumCulled = c1.frustumCulled = c2.frustumCulled = false;
-    c1.castShadow = c2.castShadow = true;
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), qLean = new THREE.Quaternion();
+    const v = new THREE.Vector3(), sc = new THREE.Vector3(), up = new THREE.Vector3();
+    const axis = new THREE.Vector3(0, 1, 0), axisLean = new THREE.Vector3(1, 0, 0), col = new THREE.Color();
 
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), sc = new THREE.Vector3();
-    const axis = new THREE.Vector3(0, 1, 0), col = new THREE.Color();
+    TREE_VARIANTS.forEach((variant, vi) => {
+      const mine = pts.filter(p => p.v === vi);
+      if (!mine.length) return;
+
+      const trunks = new THREE.InstancedMesh(variant.trunkGeo, trunkMat, mine.length);
+      trunks.frustumCulled = false;
+      const crownMeshes = variant.crowns.map(c => {
+        const im = new THREE.InstancedMesh(c.geo, leafMat, mine.length);
+        im.frustumCulled = false;
+        im.castShadow = true;
+        return im;
+      });
+
+      mine.forEach((p, i) => {
+        q.setFromAxisAngle(axis, p.r);
+        if (variant.lean > 0) {
+          // 绕一条由朝向决定的水平轴倾斜小角度；各层部件沿倾斜后的树轴排布，树干与树冠始终同轴
+          axisLean.set(Math.cos(p.r * 1.7), 0, Math.sin(p.r * 1.7));
+          qLean.setFromAxisAngle(axisLean, p.lean * variant.lean);
+          q.premultiply(qLean);
+        }
+        up.set(0, 1, 0).applyQuaternion(q);
+        sc.set(p.s, p.s, p.s);
+
+        v.set(p.x, p.y, p.z).addScaledVector(up, variant.trunkY * p.s);
+        m.compose(v, q, sc); trunks.setMatrixAt(i, m);
+
+        const h = variant.hue + (Math.random() - 0.5) * 0.05;
+        variant.crowns.forEach((c, k) => {
+          v.set(p.x, p.y, p.z).addScaledVector(up, c.y * p.s);
+          m.compose(v, q, sc); crownMeshes[k].setMatrixAt(i, m);
+          col.setHSL(h, variant.sat, c.light + Math.random() * 0.06).convertSRGBToLinear();
+          crownMeshes[k].setColorAt(i, col);
+        });
+      });
+
+      trunks.instanceMatrix.needsUpdate = true;
+      crownMeshes.forEach(im => {
+        im.instanceMatrix.needsUpdate = true;
+        if (im.instanceColor) im.instanceColor.needsUpdate = true;
+      });
+      treeGroup.add(trunks, ...crownMeshes);
+    });
+  }
+
+  // 湖岸礁石 / 圆石簇：沿岸线浅水带零星散布（单个 InstancedMesh），自然遮挡岸线并增加近景细节
+  const rockGroup = new THREE.Group();
+  scene.add(rockGroup);
+  const rockGeo = new THREE.DodecahedronGeometry(1, 0);
+  const rockMat = new THREE.MeshStandardMaterial({ color: toLinear(0x7c8590), roughness: 0.92, metalness: 0.03, flatShading: true });
+
+  function scatterShoreRocks(samples) {
+    while (rockGroup.children.length) rockGroup.remove(rockGroup.children[0]);
+    const maxCount = 110;
+    const pts = [];
+    const rng = (a, b) => a + Math.random() * (b - a);
+
+    for (let tries = 0; tries < 3000 && pts.length < maxCount; tries++) {
+      const x = rng(-270, 270);
+      const z = rng(-84, 84);
+      const y = getTerrainHeight(x, z);
+      if (y < -0.9 || y > 1.7) continue;      // 只落在水线附近的浅水 / 沙滩带
+      let tooClose = false;
+      for (let i = 0; i < samples.length; i += 4) {
+        if (Math.hypot(samples[i].x - x, samples[i].z - z) < 16) { tooClose = true; break; }
+      }
+      if (tooClose) continue;
+      pts.push({ x, y, z, sx: rng(0.8, 2.6), sy: rng(0.5, 1.25), sz: rng(0.8, 2.4), r: rng(0, Math.PI * 2), tilt: rng(-0.22, 0.22) });
+    }
+    if (!pts.length) return;
+
+    const rocks = new THREE.InstancedMesh(rockGeo, rockMat, pts.length);
+    rocks.frustumCulled = false;
+    rocks.castShadow = true;
+    rocks.receiveShadow = true;
+
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), qTilt = new THREE.Quaternion();
+    const v = new THREE.Vector3(), sc = new THREE.Vector3();
+    const axis = new THREE.Vector3(0, 1, 0), axisTilt = new THREE.Vector3(1, 0, 0), col = new THREE.Color();
 
     pts.forEach((p, i) => {
       q.setFromAxisAngle(axis, p.r);
-      sc.set(p.s, p.s, p.s);
-
-      v.set(p.x, p.y + 1.0 * p.s, p.z);
-      m.compose(v, q, sc); trunks.setMatrixAt(i, m);
-
-      v.set(p.x, p.y + 4.0 * p.s, p.z);
-      m.compose(v, q, sc); c1.setMatrixAt(i, m);
-
-      v.set(p.x, p.y + 6.9 * p.s, p.z);
-      m.compose(v, q, sc); c2.setMatrixAt(i, m);
-
-      const h = 0.28 + Math.random() * 0.08;
-      col.setHSL(h, 0.42, 0.24 + Math.random() * 0.09).convertSRGBToLinear();
-      c1.setColorAt(i, col);
-      col.setHSL(h + 0.01, 0.45, 0.30 + Math.random() * 0.10).convertSRGBToLinear();
-      c2.setColorAt(i, col);
+      axisTilt.set(Math.cos(p.r * 2.3), 0, Math.sin(p.r * 2.3));
+      qTilt.setFromAxisAngle(axisTilt, p.tilt);
+      q.premultiply(qTilt);
+      sc.set(p.sx, p.sy, p.sz);
+      // 圆石半埋在地面 / 湖床里，避免悬浮
+      v.set(p.x, p.y + p.sy * 0.35, p.z);
+      m.compose(v, q, sc);
+      rocks.setMatrixAt(i, m);
+      col.setHSL(0.58 + (Math.random() - 0.5) * 0.06, 0.06, 0.40 + Math.random() * 0.14).convertSRGBToLinear();
+      rocks.setColorAt(i, col);
     });
-    trunks.instanceMatrix.needsUpdate = c1.instanceMatrix.needsUpdate = c2.instanceMatrix.needsUpdate = true;
-    if (c1.instanceColor) c1.instanceColor.needsUpdate = true;
-    if (c2.instanceColor) c2.instanceColor.needsUpdate = true;
-    treeGroup.add(trunks, c1, c2);
+    rocks.instanceMatrix.needsUpdate = true;
+    if (rocks.instanceColor) rocks.instanceColor.needsUpdate = true;
+    rockGroup.add(rocks);
   }
 
   // 远景热气球（赋予绝佳高空比例尺和惊喜感）
@@ -1668,8 +1792,9 @@
       trackGroup.add(station);
     }
 
-    // 刷新森林布局 & 阴影范围
+    // 刷新森林布局 & 湖岸礁石 & 阴影范围
     scatterForest(frames.map(f => f.pos));
+    scatterShoreRocks(frames.map(f => f.pos));
     positionSunShadow();
 
     // 重置列车状态
