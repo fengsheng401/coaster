@@ -539,10 +539,7 @@
 
   // ===================== 渲染器、场景与灯光 =====================
   function getTargetPixelRatio() {
-    const raw = window.devicePixelRatio || 1;
-    const cssPx = window.innerWidth * window.innerHeight;
-    // 大屏外部浏览器（1080p/2K/4K）锁定 1x，小窗适度保留清晰度，避免高分屏像素填充爆炸导致持续卡顿
-    return cssPx > 1600000 ? 1 : Math.min(raw, 1.25);
+    return Math.min(window.devicePixelRatio || 1, 1.5);
   }
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(getTargetPixelRatio());
@@ -2042,15 +2039,6 @@
     }
     dctx.setLineDash([]);
 
-    // 湖面基准线
-    const baseY = h - bottomMargin;
-    dctx.strokeStyle = dark ? 'rgba(56,189,248,0.38)' : 'rgba(2,132,199,0.35)';
-    dctx.lineWidth = 2;
-    dctx.beginPath();
-    dctx.moveTo(20, baseY);
-    dctx.lineTo(w - 20, baseY);
-    dctx.stroke();
-
     if (stroke.length === 0) return;
 
     // 鲜明朱红轨道笔触预览
@@ -2387,7 +2375,9 @@
 
     updateMotion(dt);
     updateCameraAndTelemetry(dt);
-    composer.render();
+    // 白天模式辉光几乎不可见（<0.01% 像素），直接渲染到主画布：既跳过 13 个全屏后期 pass 显著提速，又恢复硬件原生抗锯齿清晰度
+    if (currentThemeKey === 'alpine') renderer.render(scene, camera);
+    else composer.render();
   }
 
   // ===================== 启动 =====================
