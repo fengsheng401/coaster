@@ -1,0 +1,158 @@
+{
+ "preset:classic": {
+  "clearAt": [
+   119,
+   228
+  ],
+  "frames": 440,
+  "len": 391,
+  "loops": 1,
+  "maxRollDeg": 179.8,
+  "maxStepDeg": [
+   12.24,
+   12.24,
+   0.35
+  ],
+  "meanRollDeg": 14.53,
+  "minClear": 5.8,
+  "ortho": 2.2e-16,
+  "y": [
+   9.1,
+   48.5
+  ],
+  "z": [
+   -3.4,
+   2.4
+  ]
+ },
+ "preset:double": {
+  "clearAt": [
+   92,
+   172
+  ],
+  "frames": 440,
+  "len": 513,
+  "loops": 2,
+  "maxRollDeg": 179.9,
+  "maxStepDeg": [
+   20.89,
+   20.89,
+   0.59
+  ],
+  "meanRollDeg": 21.9,
+  "minClear": 5.8,
+  "ortho": 2.2e-16,
+  "y": [
+   9.2,
+   55.6
+  ],
+  "z": [
+   -6.1,
+   5.5
+  ]
+ },
+ "preset:waves": {
+  "clearAt": [
+   63,
+   87
+  ],
+  "frames": 428,
+  "len": 372,
+  "loops": 0,
+  "maxRollDeg": 0,
+  "maxStepDeg": [
+   14.54,
+   14.54,
+   0
+  ],
+  "meanRollDeg": 0,
+  "minClear": 15.28,
+  "ortho": 2.2e-16,
+  "y": [
+   9.1,
+   50.5
+  ],
+  "z": [
+   0,
+   0
+  ]
+ },
+ "test:slalom": {
+  "clearAt": [
+   340,
+   364
+  ],
+  "frames": 375,
+  "len": 326,
+  "loops": 0,
+  "maxRollDeg": 0,
+  "maxStepDeg": [
+   1.41,
+   0,
+   1.41
+  ],
+  "meanRollDeg": 0,
+  "minClear": 20.75,
+  "ortho": 2.2e-16,
+  "y": [
+   12,
+   12
+  ],
+  "z": [
+   -18,
+   18
+  ]
+ },
+ "test:tight": {
+  "clearAt": [
+   87,
+   111
+  ],
+  "frames": 403,
+  "len": 351,
+  "loops": 0,
+  "maxRollDeg": 0,
+  "maxStepDeg": [
+   2.84,
+   0,
+   2.84
+  ],
+  "meanRollDeg": 0,
+  "minClear": 20.04,
+  "ortho": 2.2e-16,
+  "y": [
+   12,
+   12
+  ],
+  "z": [
+   -14,
+   14
+  ]
+ },
+ "test:loop": {
+  "clearAt": [
+   91,
+   203
+  ],
+  "frames": 388,
+  "len": 337,
+  "loops": 0,
+  "maxRollDeg": 180,
+  "maxStepDeg": [
+   8.06,
+   8.06,
+   0
+  ],
+  "meanRollDeg": 7.75,
+  "minClear": 0.06,
+  "ortho": 2.2e-16,
+  "y": [
+   10,
+   41
+  ],
+  "z": [
+   0,
+   0
+  ]
+ }
+}
