@@ -114,6 +114,19 @@
   #toast.show {
     opacity: 1; transform: translateX(-50%) translateY(0);
   }
+  body.hud-hidden #topBar,
+  body.hud-hidden #rideHud,
+  body.hud-hidden #orbitTip,
+  body.hud-hidden #drawLoopChip,
+  body.hud-hidden #drawLayer > div {
+    opacity: 0 !important;
+    pointer-events: none !important;
+  }
+  #btnShowHud {
+    position: fixed; top: 14px; right: 14px; z-index: 35;
+    opacity: 0.38; transition: opacity .2s ease, transform .2s ease;
+  }
+  #btnShowHud:hover { opacity: 0.96; }
 
   /* 顶部栏 */
   #topBar {
@@ -207,6 +220,10 @@
       ✨ 极致
     </button>
 
+    <button id="btnHideHud" class="glass btn-ui rounded-xl px-3 py-2 text-xs font-semibold flex items-center gap-1" title="拍照/明信片模式：隐藏界面 (H)">
+      📷
+    </button>
+
     <button id="btnPause" class="glass btn-ui rounded-xl px-3 py-2 text-xs font-semibold hidden" title="暂停/继续 (空格)">
       ⏸
     </button>
@@ -228,11 +245,16 @@
 <!-- 提示 Toast -->
 <div id="toast" class="glass rounded-full px-5 py-2 text-xs font-bold"></div>
 
-<!-- 画线实时识别回环指示 -->
+<!-- 拍照/明信片模式恢复按钮 -->
+<button id="btnShowHud" class="glass btn-ui rounded-xl px-3 py-1.5 text-xs font-semibold hidden" title="恢复界面 (H)">
+  👁 恢复界面
+</button>
+
+<!-- 画线实时辅助反馈胶囊 -->
 <div id="drawLoopChip" class="fixed top-20 left-1/2 -translate-x-1/2 z-20 pointer-events-none hidden">
-  <div class="glass rounded-full px-4 py-1.5 text-xs font-bold text-emerald-600 flex items-center gap-1.5">
-    <span class="w-2 h-2 rounded-full bg-emerald-500 animate-ping"></span>
-    <span>检测到回环 · 松手自动生成 3D 螺旋错层</span>
+  <div id="drawLoopPill" class="glass rounded-full px-4 py-1.5 text-xs font-bold flex items-center gap-1.5 transition-colors">
+    <span id="drawLoopDot" class="w-2 h-2 rounded-full bg-rose-500"></span>
+    <span id="drawLoopText">预估长度 0m · 最高点 0m</span>
   </div>
 </div>
 
@@ -286,7 +308,7 @@
 <!-- 旁观操作提示 -->
 <div id="orbitTip" class="fixed bottom-4 right-4 z-20 pointer-events-none hidden">
   <div class="glass rounded-xl px-3.5 py-2 text-[11px] font-medium sub-text">
-    拖拽旋转 · 滚轮缩放 · V 切视角 · 空格 暂停 · R 重画
+    拖拽旋转 · 滚轮缩放 · V 切视角 · 空格 暂停 · H 隐藏界面 · R 重画
   </div>
 </div>
 
@@ -317,10 +339,11 @@
   const $ = id => document.getElementById(id);
   const fxCanvas = $('fxCanvas'), fxCtx = fxCanvas.getContext('2d');
   const drawLayer = $('drawLayer'), drawCanvas = $('drawCanvas'), dctx = drawCanvas.getContext('2d');
-  const drawLoopChip = $('drawLoopChip'), loopBadge = $('loopBadge');
+  const drawLoopChip = $('drawLoopChip'), drawLoopPill = $('drawLoopPill'), drawLoopDot = $('drawLoopDot'), drawLoopText = $('drawLoopText'), loopBadge = $('loopBadge');
   const statusText = $('statusText'), toastEl = $('toast');
   const btnRedraw = $('btnRedraw'), btnView = $('btnView'), btnPause = $('btnPause');
   const btnRideFromDraw = $('btnRideFromDraw'), btnAudio = $('btnAudio'), audioIcon = $('audioIcon'), btnQuality = $('btnQuality');
+  const btnHideHud = $('btnHideHud'), btnShowHud = $('btnShowHud');
   const rideHud = $('rideHud'), orbitTip = $('orbitTip');
   const speedVal = $('speedVal'), heightVal = $('heightVal'), gVal = $('gVal'), gWrap = $('gWrap');
   const progressBar = $('progressBar'), speedVignette = $('speedVignette');
@@ -2218,6 +2241,17 @@
     applyQualityMode(qualityMode === 'high' ? 'standard' : 'high', true);
   });
 
+  let hudHidden = false;
+  function setHudHidden(hidden, notify) {
+    hudHidden = !!hidden;
+    document.body.classList.toggle('hud-hidden', hudHidden);
+    btnShowHud.classList.toggle('hidden', !hudHidden);
+    if (notify && hudHidden) showToast('已进入拍照模式（按 H 键或点右上角恢复界面）');
+  }
+
+  btnHideHud.addEventListener('click', () => setHudHidden(true, true));
+  btnShowHud.addEventListener('click', () => setHudHidden(false, false));
+
   btnView.addEventListener('click', () => {
     viewMode = viewMode === 'fpv' ? 'chase' : (viewMode === 'chase' ? 'orbit' : 'fpv');
     if (viewMode === 'fpv') transitionT = 0;
@@ -2225,7 +2259,10 @@
   });
 
   window.addEventListener('keydown', e => {
-    if (e.key === 'r' || e.key === 'R') {
+    if (e.key === 'h' || e.key === 'H') {
+      setHudHidden(!hudHidden, true);
+    } else if (e.key === 'r' || e.key === 'R') {
+      if (hudHidden) setHudHidden(false, false);
       stroke = [];
       drawLoopChip.classList.add('hidden');
       appMode = 'draw';
@@ -2238,6 +2275,8 @@
       e.preventDefault();
       paused = !paused;
       syncUI();
+    } else if (e.key === 'Escape' && hudHidden) {
+      setHudHidden(false, false);
     } else if (e.key === 'Escape' && appMode === 'draw' && curve) {
       appMode = 'ride';
       syncUI();
@@ -2368,6 +2407,33 @@
     dctx.beginPath();
     dctx.arc(stroke[0].x, stroke[0].y, 7, 0, Math.PI * 2);
     dctx.fill(); dctx.stroke();
+
+    // 画笔旁实时辅助标注（预估长度 / 最高点 / 已识别 3D 回环）
+    if (drawing && stroke.length >= 2) {
+      const tip = stroke[stroke.length - 1];
+      const label = liveLoopCount > 0
+        ? `${liveEstLen}m · ↑${liveMaxH}m · 🌀已识别3D回环${liveLoopCount > 1 ? '×' + liveLoopCount : ''}`
+        : `${liveEstLen}m · ↑${liveMaxH}m`;
+      dctx.font = '700 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      const tw = dctx.measureText(label).width;
+      const bw = tw + 18, bh = 26;
+      const bx = Math.min(w - bw - 12, Math.max(12, tip.x + 14));
+      const by = Math.max(72, tip.y - bh - 14);
+      dctx.fillStyle = liveLoopCount > 0
+        ? 'rgba(5, 150, 105, 0.92)'
+        : (dark ? 'rgba(15, 23, 42, 0.84)' : 'rgba(255, 255, 255, 0.90)');
+      dctx.strokeStyle = liveLoopCount > 0
+        ? 'rgba(110, 231, 183, 0.95)'
+        : (dark ? 'rgba(148, 163, 184, 0.4)' : 'rgba(225, 29, 72, 0.35)');
+      dctx.lineWidth = 1.2;
+      dctx.beginPath();
+      if (dctx.roundRect) dctx.roundRect(bx, by, bw, bh, 13);
+      else dctx.rect(bx, by, bw, bh);
+      dctx.fill(); dctx.stroke();
+      dctx.fillStyle = liveLoopCount > 0 ? '#ffffff' : (dark ? '#f8fafc' : '#0f172a');
+      dctx.textBaseline = 'middle';
+      dctx.fillText(label, bx + 9, by + bh * 0.5 + 0.5);
+    }
   }
 
   function screenToWorld2D(pts) {
@@ -2383,10 +2449,40 @@
     return l;
   }
 
+  let liveEstLen = 0, liveMaxH = 0, liveLoopCount = 0;
+  function updateDrawFeedbackUI() {
+    if (stroke.length < 2) {
+      drawLoopChip.classList.add('hidden');
+      return;
+    }
+    const wPts = screenToWorld2D(stroke);
+    let len = 0, maxY = MIN_CLEAR;
+    for (let i = 0; i < wPts.length; i++) {
+      if (wPts[i].y > maxY) maxY = wPts[i].y;
+      if (i > 0) len += Math.hypot(wPts[i].x - wPts[i - 1].x, wPts[i].y - wPts[i - 1].y);
+    }
+    liveEstLen = Math.round(len);
+    liveMaxH = Math.round(maxY);
+    if (stroke.length > 16 && stroke.length % 4 === 0) {
+      liveLoopCount = detectLoops2D(resampleUniform2D(wPts, 3.0)).length;
+    }
+    drawLoopChip.classList.remove('hidden');
+    if (liveLoopCount > 0) {
+      drawLoopPill.classList.add('text-emerald-600', 'ring-1', 'ring-emerald-500/40');
+      drawLoopDot.className = 'w-2 h-2 rounded-full bg-emerald-500 animate-ping';
+      drawLoopText.textContent = `已识别 3D 回环${liveLoopCount > 1 ? ' ×' + liveLoopCount : ''} · 预估 ${liveEstLen}m · 最高 ${liveMaxH}m`;
+    } else {
+      drawLoopPill.classList.remove('text-emerald-600', 'ring-1', 'ring-emerald-500/40');
+      drawLoopDot.className = 'w-2 h-2 rounded-full bg-rose-500';
+      drawLoopText.textContent = `预估长度 ${liveEstLen}m · 最高点 ${liveMaxH}m`;
+    }
+  }
+
   drawCanvas.addEventListener('pointerdown', e => {
     drawing = true;
     drawCanvas.setPointerCapture(e.pointerId);
     stroke = [{ x: e.clientX, y: e.clientY }];
+    liveEstLen = 0; liveMaxH = 0; liveLoopCount = 0;
     drawLoopChip.classList.add('hidden');
     clearStrokePreview();
     renderDrawCanvas();
@@ -2397,20 +2493,17 @@
     const last = stroke[stroke.length - 1];
     if (Math.hypot(e.clientX - last.x, e.clientY - last.y) < 4) return;
     stroke.push({ x: e.clientX, y: e.clientY });
+    updateDrawFeedbackUI();
     renderDrawCanvas();
 
     // 每累计 6 个点刷新一次 3D 预览轨体
     if (stroke.length > 12 && stroke.length % 6 === 0) updateStrokePreview();
-
-    if (stroke.length > 16 && stroke.length % 4 === 0) {
-      const detected = detectLoops2D(resampleUniform2D(screenToWorld2D(stroke), 3.0));
-      drawLoopChip.classList.toggle('hidden', detected.length === 0);
-    }
   });
 
   function finishStroke() {
     if (!drawing) return;
     drawing = false;
+    liveLoopCount = 0;
     drawLoopChip.classList.add('hidden');
     clearStrokePreview();
     if (stroke.length < 4 || strokeLength(stroke) < 90) {
