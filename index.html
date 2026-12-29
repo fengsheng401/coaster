@@ -203,6 +203,10 @@
       <span id="audioIcon">🔊</span>
     </button>
 
+    <button id="btnQuality" class="glass btn-ui rounded-xl px-3 py-2 text-xs font-semibold flex items-center gap-1" title="切换画质：标准（关闭黄昏/夜景全屏辉光以保持满帧）/ 极致（含夜景辉光）">
+      ✨ 极致
+    </button>
+
     <button id="btnPause" class="glass btn-ui rounded-xl px-3 py-2 text-xs font-semibold hidden" title="暂停/继续 (空格)">
       ⏸
     </button>
@@ -316,7 +320,7 @@
   const drawLoopChip = $('drawLoopChip'), loopBadge = $('loopBadge');
   const statusText = $('statusText'), toastEl = $('toast');
   const btnRedraw = $('btnRedraw'), btnView = $('btnView'), btnPause = $('btnPause');
-  const btnRideFromDraw = $('btnRideFromDraw'), btnAudio = $('btnAudio'), audioIcon = $('audioIcon');
+  const btnRideFromDraw = $('btnRideFromDraw'), btnAudio = $('btnAudio'), audioIcon = $('audioIcon'), btnQuality = $('btnQuality');
   const rideHud = $('rideHud'), orbitTip = $('orbitTip');
   const speedVal = $('speedVal'), heightVal = $('heightVal'), gVal = $('gVal'), gWrap = $('gWrap');
   const progressBar = $('progressBar'), speedVignette = $('speedVignette');
@@ -549,9 +553,22 @@
     return lakeBed + rolling * Math.max(0.2, smoothShore) + alpinePeaks;
   }
 
+  // ===================== 自适应画质模式（标准 / 极致） =====================
+  const QUALITY_KEY = 'coaster_quality_mode';
+  const isCoarseMobile = window.matchMedia && window.matchMedia('(pointer: coarse)').matches && window.innerWidth <= 900;
+  let qualityMode = (() => {
+    try {
+      const saved = localStorage.getItem(QUALITY_KEY);
+      if (saved === 'standard' || saved === 'high') return saved;
+    } catch (_) {}
+    return isCoarseMobile ? 'standard' : 'high';
+  })();
+  let autoQualityChecked = false, fpsAccumTime = 0, fpsAccumFrames = 0, lowFpsWindows = 0;
+
   // ===================== 渲染器、场景与灯光 =====================
   function getTargetPixelRatio() {
-    return Math.min(window.devicePixelRatio || 1, 1.5);
+    const cap = qualityMode === 'standard' ? 1.25 : 1.5;
+    return Math.min(window.devicePixelRatio || 1, cap);
   }
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(getTargetPixelRatio());
@@ -2141,6 +2158,10 @@
     orbitTip.classList.toggle('hidden', isDraw || viewMode !== 'orbit');
     btnView.textContent = VIEW_LABELS[viewMode];
     btnPause.textContent = paused ? '▶️' : '⏸';
+    btnQuality.textContent = qualityMode === 'standard' ? '⚡ 标准' : '✨ 极致';
+    btnQuality.title = qualityMode === 'standard'
+      ? '当前：标准画质（直渲模式，关闭黄昏/夜景全屏辉光以保持流畅，点击切回极致）'
+      : '当前：极致画质（含黄昏/夜景辉光，卡顿时可点击切换为标准画质）';
     if (isDraw) {
       speedVignette.style.opacity = 0;
       clearWindFX();
@@ -2178,6 +2199,23 @@
   btnPause.addEventListener('click', () => {
     paused = !paused;
     syncUI();
+  });
+
+  function applyQualityMode(mode, notify, customMsg) {
+    qualityMode = mode === 'standard' ? 'standard' : 'high';
+    try { localStorage.setItem(QUALITY_KEY, qualityMode); } catch (_) {}
+    resizeAll();
+    syncUI();
+    if (notify) {
+      showToast(customMsg || (qualityMode === 'standard'
+        ? '已切换为「标准画质」（直渲优先流畅，关闭黄昏/夜景全屏辉光）'
+        : '已切换为「极致画质」（开启黄昏/夜景辉光特效）'));
+    }
+  }
+
+  btnQuality.addEventListener('click', () => {
+    autoQualityChecked = true;
+    applyQualityMode(qualityMode === 'high' ? 'standard' : 'high', true);
   });
 
   btnView.addEventListener('click', () => {
@@ -2629,7 +2667,8 @@
 
   function animate() {
     requestAnimationFrame(animate);
-    const dt = Math.min(0.05, clock.getDelta());
+    const rawDt = Math.min(0.25, clock.getDelta());
+    const dt = Math.min(0.05, rawDt);
     const t = performance.now() * 0.001;
 
     skyUniforms.uTime.value = t;
@@ -2658,8 +2697,32 @@
 
     updateMotion(dt);
     updateCameraAndTelemetry(dt);
-    // 白天模式辉光几乎不可见（<0.01% 像素），直接渲染到主画布：既跳过 13 个全屏后期 pass 显著提速，又恢复硬件原生抗锯齿清晰度
-    if (currentThemeKey === 'alpine') renderer.render(scene, camera);
+    // 白天模式或「标准画质」直渲跳过 13 个全屏后期 Bloom pass：既显著提速，又恢复硬件原生抗锯齿清晰度
+    const useBloom = qualityMode === 'high' && currentThemeKey !== 'alpine';
+    if (useBloom && !document.hidden && !autoQualityChecked) {
+      fpsAccumTime += rawDt;
+      fpsAccumFrames++;
+      if (fpsAccumTime >= 1.5) {
+        const avgFps = fpsAccumFrames / fpsAccumTime;
+        fpsAccumTime = 0;
+        fpsAccumFrames = 0;
+        if (avgFps < 32) {
+          lowFpsWindows++;
+          if (lowFpsWindows >= 2) {
+            autoQualityChecked = true;
+            applyQualityMode('standard', true, '检测到帧率偏低，已自动切换为「标准画质」（免夜景辉光），可在右上角切回极致');
+          }
+        } else {
+          lowFpsWindows = 0;
+        }
+      }
+    } else {
+      fpsAccumTime = 0;
+      fpsAccumFrames = 0;
+      lowFpsWindows = 0;
+    }
+
+    if (!useBloom) renderer.render(scene, camera);
     else composer.render();
   }
 
